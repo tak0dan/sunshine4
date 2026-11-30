@@ -178,10 +178,11 @@ LUA_HOOK = '\n-- sunshine4 (addons for these dotfiles)\nif io.open(os.getenv("HO
 
 
 def key_taken():
-    """True when the running Hyprland has a second thing on Super+Alt+D (mod mask: super 64 + alt 8)."""
+    """True when the running Hyprland already has something on Super+Alt+D (mod mask: super 64 + alt 8). Asked before our own bind
+    exists: some setups (end-4) register every binding twice, so counting entries afterwards says nothing."""
     try:
         r = subprocess.run(["hyprctl", "binds", "-j"], capture_output=True, text=True, timeout=5)
-        return sum(1 for b in json.loads(r.stdout) if b.get("modmask") == 72 and str(b.get("key", "")).upper() == "D") > 1
+        return any(b.get("modmask") == 72 and str(b.get("key", "")).upper() == "D" for b in json.loads(r.stdout))
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return False
 
@@ -201,6 +202,7 @@ def autostart(on):
     with open(main) as f:
         text = f.read()
     if on:
+        taken = not os.path.exists(own) and key_taken()
         with open(own, "w") as f:
             f.write(content)
         if hook.strip() not in text:
@@ -210,8 +212,8 @@ def autostart(on):
             with open(os.path.realpath(main), "a") as f:
                 f.write(hook)
         print("Sunshine4 starts with Hyprland")
-        if key_taken():
-            print("note: Super+Alt+D already does something else here too; change the bind line in " + own)
+        if taken:
+            print("note: Super+Alt+D already does something else here; change the bind line in " + own)
     else:
         if hook in text:
             with open(os.path.realpath(main), "w") as f:
