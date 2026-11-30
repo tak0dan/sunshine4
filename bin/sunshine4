@@ -1,0 +1,303 @@
+#!/usr/bin/env python3
+"""Sunshine4: addons for end-4's dotfiles (illogical-impulse). Addons run beside end-4's shell and change none of its files.
+
+sunshine4 status                         what is running, enabled and installed
+sunshine4 addons                         all addons
+sunshine4 enable|disable ID
+sunshine4 install DIR|GIT-URL [--yes]    add an addon (an addon is a program: install only ones you trust)
+sunshine4 update [ID] | remove ID
+sunshine4 start | stop | restart         the Sunshine4 shell
+sunshine4 autostart on|off               start it together with Hyprland
+sunshine4 ipc TARGET FUNCTION [ARG...]   talk to a running addon, e.g. sunshine4 ipc desktop edit
+sunshine4 doctor                         check that everything needed is there
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+
+HOME = os.path.expanduser("~")
+CONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or f"{HOME}/.config", "sunshine4")
+HYPR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or f"{HOME}/.config", "hypr")
+STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or f"{HOME}/.local/state", "sunshine4")
+USER_ADDONS = os.path.join(os.environ.get("XDG_DATA_HOME") or f"{HOME}/.local/share", "sunshine4", "addons")
+ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,40}")
+
+
+def app_dir():
+    here = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+    for d in (os.environ.get("SUNSHINE4_APP", ""), here, "/usr/share/sunshine4"):
+        if d and os.path.isfile(os.path.join(d, "core", "shell.qml")):
+            return d
+    raise SystemExit("sunshine4: the program files were not found")
+
+
+class AddonError(Exception):
+    pass
+
+
+def read_addon(folder):
+    with open(os.path.join(folder, "addon.toml"), "rb") as f:
+        a = tomllib.load(f)
+    if not ID.fullmatch(str(a.get("id", ""))) or not a.get("name") or not a.get("version"):
+        raise AddonError("addon.toml needs a simple id, a name and a version")
+    entry = os.path.normpath(os.path.join(folder, a.get("entry", "Main.qml")))
+    if not entry.startswith(os.path.abspath(folder) + os.sep) or not os.path.isfile(entry):
+        raise AddonError(f"the entry file {a.get('entry')} is not inside the addon")
+    a.update(dir=os.path.abspath(folder), entry=entry)
+    return a
+
+
+def addons():
+    found = {}
+    for base, shipped in ((os.path.join(app_dir(), "addons"), True), (USER_ADDONS, False)):
+        for name in sorted(os.listdir(base)) if os.path.isdir(base) else []:
+            folder = os.path.join(base, name)
+            try:
+                a = read_addon(folder)
+            except (OSError, AddonError, tomllib.TOMLDecodeError):
+                continue
+            a["shipped"] = shipped
+            found.setdefault(a["id"], a)        # a shipped addon cannot be silently replaced by a user one
+    return found
+
+
+def write_json(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".new", "w") as f:
+        json.dump(data, f, indent=2)
+        f.write("\n")
+    os.replace(path + ".new", path)
+
+
+def enabled():
+    try:
+        with open(os.path.join(CONFIG, "addons.json")) as f:
+            return list(json.load(f)["enabled"])
+    except (OSError, ValueError, KeyError):
+        return ["desktop"]
+
+
+def set_enabled(ids):
+    write_json(os.path.join(CONFIG, "addons.json"), {"enabled": sorted(set(ids))})
+    registry()
+
+
+def registry():
+    """The list the running shell watches."""
+    have = addons()
+    rows = [{k: have[i][k] for k in ("id", "name", "version", "entry", "dir")} for i in enabled() if i in have]
+    write_json(os.path.join(STATE, "registry.json"), {"addons": rows})
+    return rows
+
+
+def qs(*args, timeout=10):
+    try:
+        return subprocess.run(["qs", *args], capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(args, 124, "", "the shell did not answer")
+
+
+def shell_path():
+    return os.path.join(app_dir(), "core", "shell.qml")
+
+
+def running():
+    return qs("-p", shell_path(), "ipc", "call", "sunshine4", "status")
+
+
+def start():
+    registry()
+    if running().returncode == 0:
+        print("already running")
+        return 0
+    r = qs("-p", shell_path(), "--daemonize")
+    if r.returncode != 0:
+        print((r.stderr or r.stdout).strip(), file=sys.stderr)
+        return 1
+    for _ in range(40):
+        time.sleep(0.25)
+        if running().returncode == 0:
+            print("started")
+            return 0
+    print("sunshine4 did not come up; see: qs -p " + shell_path() + " log", file=sys.stderr)
+    return 1
+
+
+def stop():
+    asked = qs("-p", shell_path(), "kill")
+    # a shell that does not answer is ended directly: only processes running our own shell file
+    for pid in own_processes():
+        if asked.returncode != 0:
+            os.kill(pid, 15)
+    for _ in range(20):
+        if not own_processes():
+            break
+        time.sleep(0.2)
+    for pid in own_processes():
+        os.kill(pid, 9)
+    print("stopped")
+    return 0
+
+
+def own_processes():
+    found = []
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            with open(f"/proc/{entry}/cmdline", "rb") as f:
+                argv = f.read().split(b"\0")
+            if len(argv) > 2 and os.path.basename(argv[0]) in (b"qs", b"quickshell") and shell_path().encode() in argv \
+                    and b"ipc" not in argv and os.stat(f"/proc/{entry}").st_uid == os.getuid():
+                # the same user may run Sunshine4 in another session: only the one of this session is ours
+                with open(f"/proc/{entry}/environ", "rb") as f:
+                    env = f.read().split(b"\0")
+                if ("XDG_RUNTIME_DIR=" + os.environ.get("XDG_RUNTIME_DIR", "")).encode() in env:
+                    found.append(int(entry))
+        except OSError:
+            continue
+    return found
+
+
+# ---------------------------------------------------------------- autostart: one file of our own plus one guarded line
+LUA_FILE = """-- Written by sunshine4 (sunshine4 autostart on). Remove with: sunshine4 autostart off
+hl.on("hyprland.start", function()
+    -- after end-4's shell, so the desktop grid sits above its wallpaper
+    hl.exec_cmd("sleep 3; {command} start")
+end)
+-- SUPER + CTRL + D: edit the desktop (widgets and taskbar)
+hl.bind("SUPER + CTRL + D", hl.dsp.exec_cmd("{command} ipc desktop edit"))
+"""
+LUA_HOOK = '\n-- sunshine4 (addons for these dotfiles)\nif io.open(os.getenv("HOME") .. "/.config/hypr/sunshine4.lua", "r") then require("sunshine4") end\n'
+
+
+def autostart(on):
+    command = os.path.realpath(__file__)
+    main = os.path.join(HYPR, "hyprland.lua")
+    classic = os.path.join(HYPR, "hyprland.conf")
+    if os.path.exists(main):
+        own, hook, content = os.path.join(HYPR, "sunshine4.lua"), LUA_HOOK, LUA_FILE.format(command=command)
+    elif os.path.exists(classic):
+        main, own = classic, os.path.join(HYPR, "sunshine4.conf")
+        hook = "\n# sunshine4 (addons)\nsource = ~/.config/hypr/sunshine4.conf\n"
+        content = f"# Written by sunshine4\nexec-once = sleep 3; {command} start\nbind = SUPER CTRL, D, exec, {command} ipc desktop edit\n"
+    else:
+        raise SystemExit("sunshine4: no Hyprland configuration found in " + HYPR)
+    with open(main) as f:
+        text = f.read()
+    if on:
+        with open(own, "w") as f:
+            f.write(content)
+        if hook.strip() not in text:
+            backup = main + ".before-sunshine4"
+            if not os.path.exists(backup):
+                shutil.copy2(main, backup)
+            with open(os.path.realpath(main), "a") as f:
+                f.write(hook)
+        print("Sunshine4 starts with Hyprland")
+    else:
+        if hook in text:
+            with open(os.path.realpath(main), "w") as f:
+                f.write(text.replace(hook, ""))
+        if os.path.exists(own):
+            os.remove(own)
+        print("autostart removed")
+
+
+# ---------------------------------------------------------------- addons
+def install(source, yes):
+    tmp = None
+    try:
+        if re.match(r"(https://|git@)[^\s]+$", source):
+            tmp = tempfile.mkdtemp(prefix="sunshine4-")
+            if subprocess.run(["git", "clone", "--depth", "1", "-q", "--", source, tmp]).returncode != 0:
+                raise AddonError("could not download it")
+            folder = tmp
+        else:
+            folder = os.path.abspath(source)
+        a = read_addon(folder)
+        if a["id"] in addons() and addons()[a["id"]]["shipped"]:
+            raise AddonError(f"{a['id']} is the name of an addon that ships with Sunshine4")
+        print(f"{a['name']} {a['version']}: {a.get('description', '')}\nAn addon is a program that runs with your rights.")
+        if not yes and (not sys.stdin.isatty() or input("Install it? [y/N] ").strip().lower() not in ("y", "yes")):
+            raise AddonError("not installed (use --yes to install without asking)")
+        dest = os.path.join(USER_ADDONS, a["id"])
+        shutil.rmtree(dest, ignore_errors=True)
+        shutil.copytree(folder, dest, symlinks=True)
+        write_json(os.path.join(dest, ".source.json"), {"source": source})
+        set_enabled(enabled() + [a["id"]])
+        print("installed and enabled")
+    finally:
+        if tmp:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+def main(argv):
+    cmd, args = (argv[0] if argv else "help"), argv[1:]
+    try:
+        if cmd == "status":
+            r = running()
+            print("running: " + (r.stdout.strip() if r.returncode == 0 else "no"))
+            print("enabled: " + (", ".join(enabled()) or "none"))
+        elif cmd == "addons":
+            on = enabled()
+            for i, a in addons().items():
+                print(f"  {'●' if i in on else '○'} {i:<14} {a['version']:<8} {'shipped' if a['shipped'] else 'user':<8} {a.get('description', '')}")
+        elif cmd in ("enable", "disable") and len(args) == 1:
+            if args[0] not in addons():
+                raise AddonError(f"no addon called {args[0]}")
+            set_enabled([i for i in enabled() if i != args[0]] + ([args[0]] if cmd == "enable" else []))
+        elif cmd == "install" and args:
+            install(args[0], "--yes" in args)
+        elif cmd == "update":
+            for i, a in addons().items():
+                if a["shipped"] or (args and i != args[0]):
+                    continue
+                with open(os.path.join(a["dir"], ".source.json")) as f:
+                    install(json.load(f)["source"], True)
+        elif cmd == "remove" and len(args) == 1:
+            a = addons().get(args[0])
+            if not a or a["shipped"]:
+                raise AddonError("only addons you installed can be removed (shipped ones can be disabled)")
+            set_enabled([i for i in enabled() if i != args[0]])
+            shutil.rmtree(a["dir"])
+            registry()
+        elif cmd == "start":
+            return start()
+        elif cmd == "stop":
+            return stop()
+        elif cmd == "restart":
+            stop()
+            return start()
+        elif cmd == "autostart" and args in (["on"], ["off"]):
+            autostart(args == ["on"])
+        elif cmd == "ipc" and len(args) >= 2:
+            r = qs("-p", shell_path(), "ipc", "call", *args)
+            sys.stdout.write(r.stdout)
+            sys.stderr.write(r.stderr)
+            return r.returncode
+        elif cmd == "doctor":
+            ok = True
+            for what, good, hint in (("quickshell (qs)", shutil.which("qs"), "install quickshell"), ("Hyprland", shutil.which("Hyprland"), "install hyprland"),
+                                     ("end-4 shell (~/.config/quickshell/ii)", os.path.isdir(f"{HOME}/.config/quickshell/ii"),
+                                      "optional: without it the launcher and wallpaper entries do nothing")):
+                print(f"  {'✓' if good else '✗'} {what}{'' if good else '  — ' + hint}")
+                ok = ok and (bool(good) or hint.startswith("optional"))
+            return 0 if ok else 1
+        else:
+            print(__doc__)
+            return 0 if cmd in ("help", "--help", "-h") else 2
+        return 0
+    except (AddonError, OSError, ValueError, tomllib.TOMLDecodeError) as e:
+        print(f"sunshine4: {e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

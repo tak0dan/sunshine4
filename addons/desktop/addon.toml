@@ -1,0 +1,6 @@
+id = "desktop"
+name = "Sunshine Desktop"
+version = "1.0.0"
+description = "Hyprland as a desktop: icon grid with a right-click menu, widgets, and a taskbar you arrange yourself"
+entry = "Main.qml"
+requires = ["quickshell"]
