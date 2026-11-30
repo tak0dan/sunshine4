@@ -171,10 +171,19 @@ hl.on("hyprland.start", function()
     -- after end-4's shell, so the desktop grid sits above its wallpaper
     hl.exec_cmd("sleep 3; {command} start")
 end)
--- SUPER + CTRL + D: edit the desktop (widgets and taskbar)
-hl.bind("SUPER + CTRL + D", hl.dsp.exec_cmd("{command} ipc desktop edit"))
+-- SUPER + ALT + D: edit the desktop (widgets and taskbar)
+hl.bind("SUPER + ALT + D", hl.dsp.exec_cmd("{command} ipc desktop edit"))
 """
 LUA_HOOK = '\n-- sunshine4 (addons for these dotfiles)\nif io.open(os.getenv("HOME") .. "/.config/hypr/sunshine4.lua", "r") then require("sunshine4") end\n'
+
+
+def key_taken():
+    """True when the running Hyprland has a second thing on Super+Alt+D (mod mask: super 64 + alt 8)."""
+    try:
+        r = subprocess.run(["hyprctl", "binds", "-j"], capture_output=True, text=True, timeout=5)
+        return sum(1 for b in json.loads(r.stdout) if b.get("modmask") == 72 and str(b.get("key", "")).upper() == "D") > 1
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return False
 
 
 def autostart(on):
@@ -186,7 +195,7 @@ def autostart(on):
     elif os.path.exists(classic):
         main, own = classic, os.path.join(HYPR, "sunshine4.conf")
         hook = "\n# sunshine4 (addons)\nsource = ~/.config/hypr/sunshine4.conf\n"
-        content = f"# Written by sunshine4\nexec-once = sleep 3; {command} start\nbind = SUPER CTRL, D, exec, {command} ipc desktop edit\n"
+        content = f"# Written by sunshine4\nexec-once = sleep 3; {command} start\nbind = SUPER ALT, D, exec, {command} ipc desktop edit\n"
     else:
         raise SystemExit("sunshine4: no Hyprland configuration found in " + HYPR)
     with open(main) as f:
@@ -201,6 +210,8 @@ def autostart(on):
             with open(os.path.realpath(main), "a") as f:
                 f.write(hook)
         print("Sunshine4 starts with Hyprland")
+        if key_taken():
+            print("note: Super+Alt+D already does something else here too; change the bind line in " + own)
     else:
         if hook in text:
             with open(os.path.realpath(main), "w") as f:

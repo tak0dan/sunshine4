@@ -12,7 +12,7 @@ Hyprland keeps tiling your windows; underneath them you get a desktop.
 * **Grid**: applications, widgets and the files of `~/Desktop`. Drag to move; it snaps to cells; two icons swap places.
 * **Right-click** the desktop: add an application or widget, new note, terminal, arrange icons, show the grid, icon size, wallpaper,
   taskbar settings. Right-click an item for its own options.
-* **Widgets menu** (the ▦ button, or **Super+Ctrl+D**): drag clock, calendar, system monitor, note or media player onto the grid.
+* **Widgets menu** (the ▦ button, or **Super+Alt+D**): drag clock, calendar, system monitor, note or media player onto the grid.
 * **Taskbar**: launcher, pinned applications (right-click unpins), open windows (middle-click closes, right-click pins), tray, widgets
   button, clock. Choose the edge, the size and auto-hide, switch parts off and drag them into your order.
 
