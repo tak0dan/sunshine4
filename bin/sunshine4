@@ -10,7 +10,9 @@ sunshine4 check [ID]               would the hooks fit this end-4?
 sunshine4 apply ID                 add an addon (again after an end-4 update)
 sunshine4 remove ID | --all        take it out
 sunshine4 install DIR|GIT-URL      add a third-party addon to the list (an addon is a program: only ones you trust)
-options: --shell DIR (default ~/.config/quickshell/ii)   --no-reload
+options: --shell DIR (default ~/.config/quickshell/ii)
+
+The running shell notices the changed files and reloads itself; sunshine4 never stops or restarts it.
 """
 import json
 import os
@@ -218,14 +220,6 @@ def remove(ident, shell):
     save_records(data)
 
 
-def reload_shell(shell):
-    """Quickshell reloads by itself when files change; a restart makes sure new modules are seen."""
-    if not os.environ.get("WAYLAND_DISPLAY") or os.path.realpath(shell) != os.path.realpath(f"{HOME}/.config/quickshell/ii"):
-        return
-    if subprocess.run(["qs", "-c", "ii", "kill"], capture_output=True).returncode == 0:
-        subprocess.Popen(["qs", "-c", "ii", "-d"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-
-
 def install(source):
     tmp = None
     try:
@@ -251,8 +245,7 @@ def main(argv):
         i = argv.index("--shell")
         shell = os.path.abspath(argv[i + 1])
         argv = argv[:i] + argv[i + 2:]
-    reload = "--no-reload" not in argv
-    argv = [a for a in argv if a != "--no-reload"]
+    argv = [a for a in argv if a != "--no-reload"]      # accepted for compatibility: nothing is restarted
     cmd, args = (argv[0] if argv else "help"), argv[1:]
     try:
         have = addons()
@@ -277,15 +270,11 @@ def main(argv):
             if args[0] not in have:
                 raise AddonError(f"no addon called {args[0]}")
             apply(have[args[0]], shell)
-            print(f"{args[0]} is part of your shell now; undo with: sunshine4 remove {args[0]}")
-            if reload:
-                reload_shell(shell)
+            print(f"{args[0]} is part of your shell now (it reloads by itself); undo with: sunshine4 remove {args[0]}")
         elif cmd == "remove" and len(args) == 1:
             for ident in (sorted(records()) if args[0] == "--all" else [args[0]]):
                 remove(ident, shell)
                 print(f"{ident} removed; end-4's files are as before")
-            if reload:
-                reload_shell(shell)
         elif cmd == "install" and len(args) == 1:
             install(args[0])
         else:

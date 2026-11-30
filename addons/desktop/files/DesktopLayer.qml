@@ -20,9 +20,12 @@ Item {
     readonly property int cell: opts.cell
     visible: Config.ready && !locked
 
-    // room for end-4's bar and dock
-    readonly property int topSpace: (!Config.options.bar.bottom && !Config.options.bar.vertical ? Appearance.sizes.barHeight : 0) + 8
-    readonly property int bottomSpace: (Config.options.bar.bottom && !Config.options.bar.vertical ? Appearance.sizes.barHeight : 0) + (Config.options.dock.enable ? Config.options.dock.height + 12 : 8)
+    // room for end-4's bar and dock, whichever edge they are on (the taskbar addon can put the dock at the top)
+    readonly property bool dockAtTop: Config.options.sunshineTaskbar?.dock.top ?? false
+    readonly property int barSpace: Config.options.bar.vertical ? 0 : Appearance.sizes.barHeight
+    readonly property int dockSpace: Config.options.dock.enable ? Config.options.dock.height + 12 : 0
+    readonly property int topSpace: (Config.options.bar.bottom ? 0 : barSpace) + (dockAtTop ? dockSpace : 0) + 8
+    readonly property int bottomSpace: (Config.options.bar.bottom ? barSpace : 0) + (dockAtTop ? 0 : dockSpace) + 8
     readonly property int cols: Math.max(1, Math.floor((width - 16) / cell))
     readonly property int rows: Math.max(1, Math.floor((height - topSpace - bottomSpace) / cell))
     readonly property int originX: Math.floor((width - cols * cell) / 2)
