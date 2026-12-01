@@ -107,14 +107,16 @@ Item {
     Component {
         id: filesPart
         BarGroup {
+            // not part of end-4 itself: only shells that have the config-files popup show this button
+            readonly property bool s4show: GlobalStates.configFilesOpen !== undefined
             CircleUtilButton {
                 Layout.alignment: Qt.AlignVCenter
                 onClicked: GlobalStates.configFilesOpen = !GlobalStates.configFilesOpen
-                MaterialSymbol { horizontalAlignment: Qt.AlignHCenter; text: "description"; fill: GlobalStates.configFilesOpen ? 1 : 0; iconSize: Appearance.font.pixelSize.large; color: Appearance.colors.colOnLayer2 }
+                MaterialSymbol { horizontalAlignment: Qt.AlignHCenter; text: "description"; fill: GlobalStates.configFilesOpen === true ? 1 : 0; iconSize: Appearance.font.pixelSize.large; color: Appearance.colors.colOnLayer2 }
             }
         }
     }
-    Component { id: workspacesPart; BarGroup { padding: ws.widgetPadding; Workspaces { id: ws; Layout.fillHeight: true } } }
+    Component { id: workspacesPart; BarGroup { padding: ws.widgetPadding ?? 5; Workspaces { id: ws; Layout.fillHeight: true } } }
     Component {
         id: clockPart
         ClockWidget {

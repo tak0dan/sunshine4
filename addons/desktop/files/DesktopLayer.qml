@@ -7,6 +7,7 @@ import qs.services
 import qs.modules.common
 import qs.modules.common.widgets
 import qs.modules.common.functions
+import "grid.js" as Grid
 
 // The desktop on end-4's wallpaper layer: grid, icons, extra widgets, the right-click menu and the widgets panel.
 Item {
@@ -54,16 +55,19 @@ Item {
         if (primary && opts.desktopFolder) {
             for (let n = 0; n < folder.count; n++) {
                 const name = folder.get(n, "fileName")
-                const at = (opts.filePositions || {})[name] || freeCell(1, 1, out)
+                // a file with no free place is left out rather than stacked on another icon
+                const at = (opts.filePositions || {})[name] || Grid.freeCell(grid, 1, 1, out)
+                if (!at) continue
                 out.push({ id: "file:" + name, type: "file", name: name, path: folder.get(n, "filePath"), dir: folder.get(n, "fileIsDir"), col: at.col, row: at.row, w: 1, h: 1 })
             }
         }
-        return out
+        return out.map(t => Object.assign(t, Grid.clamp(grid, t)))
     }
 
-    // ------------------------------------------------------------ the grid
-    function overlaps(c, r, w, h, o) { return c < o.col + o.w && c + w > o.col && r < o.row + o.h && r + h > o.row }
-    function fits(c, r, w, h, list, except) { return c >= 0 && r >= 0 && c + w <= cols && r + h <= rows && !list.some(o => o.id !== except && overlaps(c, r, w, h, o)) }
+    // ------------------------------------------------------------ the grid (arithmetic in grid.js)
+    readonly property var grid: ({ cols: cols, rows: rows })
+    function overlaps(c, r, w, h, o) { return Grid.overlaps(c, r, w, h, o) }
+    function fits(c, r, w, h, list, except) { return Grid.fits(grid, c, r, w, h, list, except) }
     // cells covered by end-4's clock and weather, so that nothing new is put on top of them
     function foreign() {
         const out = []
@@ -76,18 +80,6 @@ Item {
         }
         return out
     }
-    function freeCell(w, h, list) {
-        for (let c = 0; c < cols; c++) for (let r = 0; r < rows; r++) if (fits(c, r, w, h, list, "")) return { col: c, row: r }
-        return { col: 0, row: 0 }
-    }
-    function nearestFree(w, h, col, row, list, except) {
-        let best = null, distance = 1e9
-        for (let c = 0; c < cols; c++) for (let r = 0; r < rows; r++) {
-            const d = (c - col) * (c - col) + (r - row) * (r - row)
-            if (d < distance && fits(c, r, w, h, list, except)) { best = { col: c, row: r }; distance = d }
-        }
-        return best
-    }
     function cellAt(x, y) { return { col: Math.max(0, Math.min(cols - 1, Math.floor((x - originX) / cell))), row: Math.max(0, Math.min(rows - 1, Math.floor((y - originY) / cell))) } }
 
     // ------------------------------------------------------------ changes (stored in end-4's config.json)
@@ -98,25 +90,26 @@ Item {
         for (const t of things) if (t.type === "file" && !places[t.name]) { places[t.name] = { col: t.col, row: t.row }; added = true }
         if (added) opts.filePositions = places
     }
+    // false when there is no free place: nothing is ever put on top of something else
     function add(item, col, row) {
         keepFiles()
-        const taken = things.concat(foreign())
-        const at = (col >= 0 ? nearestFree(item.w, item.h, col, row, taken, "") : nearestFree(item.w, item.h, 0, 0, taken, "")) || freeCell(item.w, item.h, things)
+        const near = list => Grid.nearestFree(grid, item.w, item.h, Math.max(0, col), Math.max(0, row), list, "")
+        const at = near(things.concat(foreign())) || near(things)
+        if (!at) {
+            Quickshell.execDetached(["notify-send", "-a", "Sunshine Desktop", Translation.tr("There is no room left on the desktop")])
+            return false
+        }
         const list = stored()
         list.push(Object.assign(item, { id: "s" + Date.now().toString(36) + Math.floor(Math.random() * 999), col: at.col, row: at.row, screen: primary ? "" : screenName }))
         opts.items = list
+        return true
     }
     function change(id, edit) { const list = stored(); const found = list.find(i => i.id === id); if (found) { edit(found); opts.items = list } }
     function removeThing(id) { keepFiles(); opts.items = stored().filter(i => i.id !== id) }
     function place(thing, col, row) {
-        col = Math.max(0, Math.min(cols - thing.w, col)); row = Math.max(0, Math.min(rows - thing.h, row))
-        const hit = things.filter(o => o.id !== thing.id && overlaps(col, row, thing.w, thing.h, o))
-        const single = o => o.w === 1 && o.h === 1
-        const swap = hit.length === 1 && single(thing) && single(hit[0])
-        if (hit.length && !swap) return false
+        const moves = Grid.dropMoves(grid, things, thing, col, row)
+        if (!moves) return false
         keepFiles()
-        const moves = [[thing, col, row]]
-        if (swap) moves.push([hit[0], thing.col, thing.row])
         const list = stored(), places = JSON.parse(JSON.stringify(opts.filePositions || {}))
         for (const [t, c, r] of moves) {
             if (t.type === "file") places[t.name] = { col: c, row: r }

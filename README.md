@@ -1,61 +1,74 @@
 # Sunshine4
 
-Addons for [end-4's dotfiles](https://github.com/end-4/dots-hyprland) (illogical-impulse). Sunshine4 runs as its own Quickshell shell
-**beside** end-4's, so it changes none of end-4's files, survives its updates, and removing it leaves everything as it was.
+Addons for [end-4's dotfiles](https://github.com/end-4/dots-hyprland) (illogical-impulse). Sunshine4 is a small addon manager. An addon
+brings its own QML files, placed in `modules/sunshine4/<addon>/` of your end-4 shell, and a few **hooks**: marked blocks added to end-4's
+own files. Everything runs inside end-4's shell, with its colours, fonts and services. There is no second shell and no second clock.
 
-## The Sunshine Desktop addon
+* Removing an addon takes its blocks out again; every file is then **byte for byte** what it was.
+* If an end-4 update moved something an addon hooks into, `sunshine4 check` says so and nothing is written. Nothing is half applied.
+* Sunshine4 never stops or restarts the shell. Quickshell reloads on its own when files change.
+* Settings are kept in end-4's own `config.json` (`sunshine4`, `sunshineTaskbar`).
 
-Hyprland keeps tiling your windows; underneath them you get a desktop.
+## Addons
 
-![desktop grid](docs/grid.png)
+**Sunshine Desktop**: right-click menu on the wallpaper; a snap grid (end-4's clock and weather can snap to it too); icons for
+applications and for the files of `~/Desktop`, drag to move, two icons swap places; a widgets menu (end-4's own clock and weather as
+switches, plus calendar, system monitor, notes, media player). Nothing is ever put on top of something else; when the grid is full
+you are told.
 
-* **Grid**: applications, widgets and the files of `~/Desktop`. Drag to move; it snaps to cells; two icons swap places.
-* **Right-click** the desktop: add an application or widget, new note, terminal, arrange icons, show the grid, icon size, wallpaper,
-  taskbar settings. Right-click an item for its own options.
-* **Widgets menu** (the ▦ button, or **Super+Alt+D**): drag clock, calendar, system monitor, note or media player onto the grid.
-* **Taskbar**: launcher, pinned applications (right-click unpins), open windows (middle-click closes, right-click pins), tray, widgets
-  button, clock. Choose the edge, the size and auto-hide, switch parts off and drag them into your order.
-
-Colours follow end-4's wallpaper theme. The layout is one file: `~/.config/sunshine4/desktop.json`.
-
-![right-click menu](docs/menu.png)
+**Sunshine Taskbar**: the dock on the top or bottom edge, drag pinned apps sideways to reorder them; the top bar's parts (resources,
+media, clock, workspaces, tray, ...) can be moved between left, centre and right, taken off, or an open-apps part added. A page
+"Sunshine" in end-4's settings holds all of it. Switched off ("Arrange the bar myself" off), end-4's own bar is untouched.
 
 ## Install
 
 ```
-git clone https://github.com/tak0dan/sunshine4 && cd sunshine4 && ./install.sh
+./install.sh                      # for your user: copies to ~/.local/share/sunshine4, links ~/.local/bin/sunshine4
+sunshine4 check                   # do the hooks fit your end-4?
+sunshine4 apply desktop
+sunshine4 apply taskbar
 ```
 
-Installs for your user only. It adds one guarded line to your `hyprland.lua` (or `hyprland.conf`), keeping a copy as
-`*.before-sunshine4`. `./install.sh --uninstall` removes everything. Sunshine OS ships it as a package.
+`./install.sh --uninstall` removes every addon from the shell, then Sunshine4 itself. Tested against end-4 versions from 2025-12
+to 2026-11 (the `ii` layout). Older layouts are refused.
 
 ## Managing addons
 
 ```
-sunshine4 status | addons | doctor
-sunshine4 enable|disable ID
-sunshine4 install DIR|GIT-URL      # an addon is a program: install only ones you trust
-sunshine4 update | remove ID
-sunshine4 start | stop | restart | autostart on|off
+sunshine4 list                     applied (●), not applied (○), or partly applied (!)
+sunshine4 check [ID]               would the hooks fit this end-4?
+sunshine4 apply ID | remove ID | remove --all
+sunshine4 repair                   after an end-4 update that replaced some files: put back what you had
+sunshine4 install DIR|GIT-URL      add a third-party addon (an addon is a program: only ones you trust)
+--shell DIR                        another shell folder (default ~/.config/quickshell/ii)
 ```
+
+Removal finds its blocks by their markers, so it works even when Sunshine4's own state is lost. Files are backed up to
+`~/.local/state/sunshine4/backup/` before each apply.
 
 ## Writing an addon
 
-A folder with `addon.toml` (`id`, `name`, `version`, `description`, `entry`) and a QML file whose root declares:
+A folder `ID/` with `addon.toml` (`id`, `name`, `version`, `description`), a `files/` folder, and `[[hook]]` tables:
 
-```qml
-import Quickshell
-Scope {
-    required property var api        // colours, folders, api.run([...]), api.endFour(target, action)
-    required property string addonDir
-}
+```toml
+[[hook]]
+file = "modules/ii/bar/BarContent.qml"      # a .qml file inside the shell
+after = "import qs.modules.ii.bar.weather"  # or before = ..., or replace = ... (lines compared without indentation)
+text = "import qs.modules.myaddon as Mine"
 ```
 
-A mistake in one addon is reported by `sunshine4 status`; the others keep running.
+An anchor must match exactly one place and must not lie inside another addon's block, or the addon is refused.
+Symbolic links inside an addon are refused.
 
 ## Limits
 
-* Desktop files cannot yet be dragged onto folders, and there is no multi-selection.
-* Extra monitors get their own grid; `~/Desktop` files show on the first one.
+* Desktop files cannot be dragged onto folders; there is no multi-selection. Extra monitors get their own grid, `~/Desktop` files
+  show on the first.
+* Hooks hold for end-4's `ii` family. A theme family other than `ii` (waffle) is not touched.
+* The "config files" bar part exists only in shells that have that popup; elsewhere it hides itself.
 
-Tests: `tests/run.sh` (addon manager). The interface is tested in a headless compositor with a virtual pointer.
+## Tests
+
+`tests/run.sh`: manager (fake shell: every apply/remove order is byte-exact, rollback, lost state, repair, nesting, install script)
+and the grid/reorder arithmetic (node). `END4=<clone of end-4> tests/run.sh` also applies, lints (Qt 6 `qmllint`) and removes on
+real end-4 revisions (`END4_REVS="HEAD 2026.05.11"`). The interface itself still needs a test in a headless nested compositor.

@@ -80,16 +80,19 @@ DragHandler {
     onActiveTranslationChanged: if (active) s4button.s4shift = activeTranslation.x
     onActiveChanged: {
         if (active) return
-        const steps = Math.round(s4button.s4shift / (s4button.width + listView.spacing))
+        const by = S4Reorder.steps(s4button.s4shift, s4button.width + listView.spacing)
         s4button.s4shift = 0
-        const pinned = Array.from(Config.options.dock.pinnedApps)
-        const from = pinned.findIndex(id => id.toLowerCase() === s4button.modelData.appId.toLowerCase())
-        if (steps === 0 || from < 0) return
-        const [id] = pinned.splice(from, 1)
-        pinned.splice(Math.max(0, Math.min(pinned.length, from + steps)), 0, id)
-        Config.options.dock.pinnedApps = pinned
+        const next = S4Reorder.moved(Array.from(Config.options.dock.pinnedApps), s4button.modelData.appId, by)
+        if (next) Config.options.dock.pinnedApps = next
     }
 }
+'''
+
+[[hook]]
+file = "modules/ii/dock/DockApps.qml"
+after = "import qs.modules.common.functions"
+text = '''
+import "../../sunshine4/taskbar/reorder.js" as S4Reorder
 '''
 
 # ---- the top bar: end-4's three sections step aside only while the custom arrangement is on
@@ -129,6 +132,14 @@ after = "id: barRightSideMouseArea"
 text = "visible: !root.s4custom"
 
 # ---- a page in end-4's settings
+# the import is what makes the page's own types (the BarModules singleton among them) known to the settings window
+[[hook]]
+file = "settings.qml"
+after = "import qs.modules.common.functions as CF"
+text = '''
+import qs.modules.sunshine4.taskbar as S4Settings
+'''
+
 [[hook]]
 file = "settings.qml"
 before = """
