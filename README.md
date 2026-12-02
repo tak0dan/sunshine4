@@ -1,5 +1,8 @@
 # Sunshine4 2.0
 
+> This is the `v2` branch: a rewrite that is not merged or tagged yet. The released version is 1.0.2 (`main`), which works
+> differently. The 2.0 interface has no screenshot test; see [Tests](#tests).
+
 Addons for [end-4's dotfiles](https://github.com/end-4/dots-hyprland) (illogical-impulse). Sunshine4 is a small addon manager. An addon
 brings its own QML files, placed in `modules/sunshine4/<addon>/` of your end-4 shell, and a few **hooks**: marked blocks added to end-4's
 own files. Everything runs inside end-4's shell, with its colours, fonts and services. There is no second shell and no second clock.
@@ -72,3 +75,7 @@ Symbolic links inside an addon are refused.
 `tests/run.sh`: manager (fake shell: every apply/remove order is byte-exact, rollback, lost state, repair, nesting, install script)
 and the grid/reorder arithmetic (node). `END4=<clone of end-4> tests/run.sh` also applies, lints (Qt 6 `qmllint`) and removes on
 real end-4 revisions (`END4_REVS="HEAD 2026.05.11"`). `e2e/` (Dockerfile, `run.sh`) is a started attempt at running the shell in a container with a copy of end-4 from its public repository; it does not work yet (Hyprland 0.57 aborts at backend creation without a GPU), so the interface is not covered by a screenshot test. Not covered by any automatic test: dragging a dock icon with a real pointer and the settings page by hand (the arithmetic behind both is).
+
+## Licence
+
+Code: GPL-3.0-or-later, see [LICENSE](LICENSE).
